@@ -193,5 +193,6 @@ app.get("/slot", auth, (req, res) => {
     <p>তিনটি ছবি মিলিয়ে ভার্চুয়াল কয়েন জিতুন!</p>
     <button onclick="location.href='/home'">ফিরে যান</button>
   `));
-});app.listen(PORT, () => {
+});app.listen(PORT, () => {app.get("/home", auth, (req, res) => {<a href="/slot" style="display:block;padding:15px;background:orange;color:white;text-align:center;border-radius:10px;text-decoration:none;font-size:20px;">🎰 Slot Game খেলুন</a>
+  
   
