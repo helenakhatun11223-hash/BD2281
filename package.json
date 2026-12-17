@@ -1,0 +1,14 @@
+{
+  "name": "bd2281",
+  "version": "1.0.0",
+  "description": "BD2281 Virtual Gaming App",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "bcryptjs": "^2.4.3"
+  }
+}
