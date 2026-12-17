@@ -187,3 +187,11 @@ app.get("/logout", (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log("BD2281 running on port " + PORT));
+app.get("/slot", auth, (req, res) => {
+  res.send(page("BD2281 Slot Game", `
+    <h2>🎰 Slot Game</h2>
+    <p>তিনটি ছবি মিলিয়ে ভার্চুয়াল কয়েন জিতুন!</p>
+    <button onclick="location.href='/home'">ফিরে যান</button>
+  `));
+});app.listen(PORT, () => {
+  
