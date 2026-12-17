@@ -1,5 +1,3 @@
-// ===== ALL 6 ANIMATED GAMES =====
-
 app.get("/game/:name", auth, (req, res) => {
   const name = req.params.name.toLowerCase();
   const games = ["slot", "crash", "dice", "card", "lucky", "puzzle"];
