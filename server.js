@@ -5,7 +5,7 @@ const bcrypt = require("bcryptjs");
 const app = express();
 app.use(express.urlencoded({ extended: true }));
 app.use(session({
-  secret: process.env.SESSION_SECRET || "change-this-secret",
+  secret: process.env.SESSION_SECRET || "bd2281-secret",
   resave: false,
   saveUninitialized: false
 }));
@@ -13,240 +13,149 @@ app.use(session({
 const users = [];
 const transactions = [];
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
 
-function page(title, content) {
-  return `<!DOCTYPE html>
-  <html><head>
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${title}</title>
+function page(title, body) {
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
   <style>
-  body{font-family:Arial;background:#101827;color:white;padding:20px}
-  main{max-width:420px;margin:30px auto;background:#1e293b;padding:22px;border-radius:14px}
-  input,button{box-sizing:border-box;width:100%;padding:12px;margin:7px 0;border:0;border-radius:7px}
-  button{background:#16a34a;color:white;font-weight:bold}
-  a{color:#60a5fa}
-  .game{background:#f59e0b;color:#111827;padding:14px;display:block;text-align:center;border-radius:9px;text-decoration:none;font-weight:bold}
-  .symbols{font-size:42px;text-align:center;padding:18px}
-  </style></head><body><main>${content}</main></body></html>`;
+  body{font-family:Arial;background:#101827;color:white;text-align:center;padding:18px}
+  .box{max-width:420px;margin:15px auto;background:#1e293b;padding:20px;border-radius:14px}
+  input,button{padding:12px;margin:7px;border:0;border-radius:8px;width:90%;box-sizing:border-box}
+  button{background:#f59e0b;color:#111;font-weight:bold}
+  a{color:#38bdf8} .game{display:block;background:#334155;padding:17px;margin:10px;border-radius:10px;color:white;text-decoration:none}
+  </style></head><body>${body}</body></html>`;
 }
 
-function escapeHTML(s) {
-  return String(s).replace(/[&<>"']/g, c => ({
-    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
-  }[c]));
-}
-
-function auth(req, res, next) {
-  if (!req.session.user) return res.redirect("/login");
+function auth(req,res,next){
+  if(!req.session.user) return res.redirect("/login");
   next();
 }
 
-app.get("/", (req, res) => {
-  if (!req.session.user) return res.redirect("/login");
-  res.redirect(req.session.user.admin ? "/admin" : "/home");
-});
+function currentUser(req){
+  return users.find(u=>u.username===req.session.user.username);
+}
 
-app.get("/register", (req, res) => {
-  res.send(page("Register", `
-    <h2>BD2281 - Register</h2>
-    <form method="post" action="/register">
-      <input name="username" placeholder="Username" required minlength="3">
-      <input name="password" type="password" placeholder="Password" required minlength="6">
-      <button>Register</button>
-    </form>
-    <a href="/login">Login</a>
-  `));
-});
+app.get("/",(req,res)=>res.redirect("/login"));
 
-app.post("/register", async (req, res) => {
-  const username = String(req.body.username || "").trim();
-  const password = String(req.body.password || "");
+app.get("/register",(req,res)=>res.send(page("Register",`
+<div class="box"><h2>BD2281 Register</h2>
+<form method="POST"><input name="username" placeholder="Username" required>
+<input name="password" type="password" placeholder="Password" required>
+<button>Register</button></form><a href="/login">Login</a></div>`)));
 
-  if (!/^[a-zA-Z0-9_]{3,20}$/.test(username))
-    return res.send("Username must be 3-20 letters, numbers or _");
-
-  if (password.length < 6) return res.send("Password too short");
-
-  if (users.some(u => u.username.toLowerCase() === username.toLowerCase()))
-    return res.send("Username already exists");
-
-  users.push({
-    username,
-    password: await bcrypt.hash(password, 10),
-    coins: 100
-  });
-
+app.post("/register",async(req,res)=>{
+  const {username,password}=req.body;
+  if(users.some(u=>u.username===username)) return res.send("Username already exists");
+  const hash=await bcrypt.hash(password,10);
+  users.push({username,password:hash,coins:100});
   res.redirect("/login");
 });
 
-app.get("/login", (req, res) => {
-  res.send(page("Login", `
-    <h2>BD2281 - Login</h2>
-    <form method="post" action="/login">
-      <input name="username" placeholder="Username" required>
-      <input name="password" type="password" placeholder="Password" required>
-      <button>Login</button>
-    </form>
-    <a href="/register">Create account</a>
-  `));
-});
+app.get("/login",(req,res)=>res.send(page("Login",`
+<div class="box"><h2>BD2281 Login</h2>
+<form method="POST"><input name="username" placeholder="Username" required>
+<input name="password" type="password" placeholder="Password" required>
+<button>Login</button></form><a href="/register">Create Account</a></div>`)));
 
-app.post("/login", async (req, res) => {
-  const username = String(req.body.username || "").trim();
-  const password = String(req.body.password || "");
-
-  if (ADMIN_USERNAME && ADMIN_PASSWORD &&
-      username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
-    req.session.user = { username, admin: true };
+app.post("/login",async(req,res)=>{
+  const {username,password}=req.body;
+  if(username===ADMIN_USERNAME && password===ADMIN_PASSWORD){
+    req.session.user={username,admin:true};
     return res.redirect("/admin");
   }
-
-  const user = users.find(u =>
-    u.username.toLowerCase() === username.toLowerCase()
-  );
-
-  if (!user || !(await bcrypt.compare(password, user.password)))
-    return res.send("Wrong username or password");
-
-  req.session.user = { username: user.username, admin: false };
+  const user=users.find(u=>u.username===username);
+  if(!user || !(await bcrypt.compare(password,user.password)))
+    return res.send("Invalid username or password. <a href='/login'>Try again</a>");
+  req.session.user={username};
   res.redirect("/home");
 });
 
-app.get("/home", auth, (req, res) => {
-  if (req.session.user.admin) return res.redirect("/admin");
-
-  const me = users.find(u => u.username === req.session.user.username);
-  if (!me) return res.redirect("/logout");
-
-  const history = transactions.filter(t =>
-    t.from === me.username || t.to === me.username
-  ).slice(-15).reverse();
-
-  res.send(page("BD2281 Home", `
-    <h2>Welcome ${escapeHTML(me.username)}</h2>
-    <h3>🪙 Coins: ${me.coins}</h3>
-    <a class="game" href="/slot">🎰 SLOT GAME খেলুন</a>
-    <h3>Send free virtual coins</h3>
-    <form method="post" action="/send">
-      <input name="to" placeholder="Receiver username" required>
-      <input name="amount" type="number" min="1" max="1000" placeholder="Coins" required>
-      <button>Send Coins</button>
-    </form>
-    <h3>Transaction history</h3>
-    <ul>${history.map(t =>
-      `<li>${escapeHTML(t.from)} → ${escapeHTML(t.to)} : ${t.amount} coins</li>`
-    ).join("")}</ul>
-    <a href="/logout">Logout</a>
-  `));
+app.get("/home",auth,(req,res)=>{
+  if(req.session.user.admin) return res.redirect("/admin");
+  const user=currentUser(req);
+  if(!user) return res.redirect("/logout");
+  res.send(page("BD2281 Home",`
+  <div class="box"><h1>🎮 BD2281</h1><h3>Welcome ${user.username}</h3>
+  <h2>🪙 ${user.coins} Coins</h2><a class="game" href="/games">🎮 ALL GAMES</a>
+  <a href="/logout">Logout</a></div>`));
 });
 
-app.post("/send", auth, (req, res) => {
-  if (req.session.user.admin) return res.redirect("/admin");
-
-  const from = users.find(u => u.username === req.session.user.username);
-  const toName = String(req.body.to || "").trim();
-  const amount = Number(req.body.amount);
-  const to = users.find(u =>
-    u.username.toLowerCase() === toName.toLowerCase()
-  );
-
-  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000)
-    return res.send("Invalid coin amount");
-
-  if (!to || !from || to === from)
-    return res.send("Invalid receiver");
-
-  if (from.coins < amount)
-    return res.send("Not enough coins");
-
-  from.coins -= amount;
-  to.coins += amount;
-
-  transactions.push({
-    from: from.username,
-    to: to.username,
-    amount
-  });
-
-  res.redirect("/home");
+app.get("/games",auth,(req,res)=>{
+  if(req.session.user.admin) return res.redirect("/admin");
+  const games=[
+    ["slot","🎰 Slot Game"],["crash","🚀 Crash Demo"],
+    ["dice","🎲 Dice Game"],["card","🃏 Card Game"],
+    ["lucky","🍀 Lucky Number"],["puzzle","🧩 Puzzle Game"]
+  ];
+  res.send(page("Games",`<div class="box"><h1>🎮 Games Menu</h1>
+  ${games.map(g=>`<a class="game" href="/game/${g[0]}">${g[1]}</a>`).join("")}
+  <a href="/home">Back Home</a></div>`));
 });
 
-app.get("/slot", auth, (req, res) => {
-  if (req.session.user.admin) return res.redirect("/admin");
+const gameNames={
+  slot:"🎰 Slot Game",crash:"🚀 Crash Demo",
+  dice:"🎲 Dice Game",card:"🃏 Card Game",
+  lucky:"🍀 Lucky Number",puzzle:"🧩 Puzzle Game"
+};
 
-  const me = users.find(u => u.username === req.session.user.username);
-  if (!me) return res.redirect("/logout");
-
-  res.send(page("BD2281 Slot Game", `
-    <h2>🎰 BD2281 SLOT GAME</h2>
-    <h3>🪙 আপনার কয়েন: ${me.coins}</h3>
-    <p>কোনো কয়েন খরচ হবে না। Spin চাপুন!</p>
-    <form method="post" action="/slot/spin">
-      <button>🎰 SPIN</button>
-    </form>
-    <p>তিনটি ছবি মিললে ২০ কয়েন, দুটি মিললে ৩ কয়েন পাবেন।</p>
-    <a href="/home">ফিরে যান</a>
-  `));
+app.get("/game/:name",auth,(req,res)=>{
+  const name=req.params.name;
+  if(!gameNames[name]) return res.redirect("/games");
+  if(req.session.user.admin) return res.redirect("/admin");
+  res.send(page(gameNames[name],`
+  <div class="box"><h2>${gameNames[name]}</h2>
+  <p>ফ্রি ভার্চুয়াল গেম খেলুন!</p>
+  <form method="POST"><button>Play Game</button></form>
+  <a href="/games">Back to Games</a></div>`));
 });
 
-app.post("/slot/spin", auth, (req, res) => {
-  if (req.session.user.admin) return res.redirect("/admin");
+app.post("/game/:name",auth,(req,res)=>{
+  if(req.session.user.admin) return res.redirect("/admin");
+  const name=req.params.name;
+  const user=currentUser(req);
+  if(!user || !gameNames[name]) return res.redirect("/games");
 
-  const me = users.find(u => u.username === req.session.user.username);
-  if (!me) return res.redirect("/logout");
-
-  const symbols = ["🍒", "🍋", "⭐", "💎", "🍇"];
-  const a = symbols[Math.floor(Math.random() * symbols.length)];
-  const b = symbols[Math.floor(Math.random() * symbols.length)];
-  const c = symbols[Math.floor(Math.random() * symbols.length)];
-
-  let reward = 0;
-  let message = "আবার চেষ্টা করুন!";
-
-  if (a === b && b === c) {
-    reward = 20;
-    message = "অভিনন্দন! তিনটি ছবি মিলেছে!";
-  } else if (a === b || b === c || a === c) {
-    reward = 3;
-    message = "দুটি ছবি মিলেছে!";
+  let win=false;
+  let result="আবার চেষ্টা করুন!";
+  if(name==="slot"){
+    win=Math.random()<0.35;
+    result=win?"তিনটি ফল মিলেছে!":"ফল মেলেনি!";
+  }else if(name==="crash"){
+    const multiplier=(1+Math.random()*4).toFixed(2);
+    win=true; result="Demo multiplier: "+multiplier+"x";
+  }else if(name==="dice"){
+    const a=1+Math.floor(Math.random()*6);
+    const b=1+Math.floor(Math.random()*6);
+    win=a===b; result=`Dice: ${a} এবং ${b}`;
+  }else if(name==="card"){
+    const a=1+Math.floor(Math.random()*13);
+    const b=1+Math.floor(Math.random()*13);
+    win=a>b; result=`আপনার কার্ড ${a}, কম্পিউটার ${b}`;
+  }else if(name==="lucky"){
+    const n=1+Math.floor(Math.random()*10);
+    win=n===7; result=`আপনার নম্বর: ${n}`;
+  }else if(name==="puzzle"){
+    const a=1+Math.floor(Math.random()*9);
+    win=a===5; result=`ধাঁধা: 2 + 3 = ? আপনার নম্বর ${a}`;
   }
 
-  me.coins += reward;
-
-  res.send(page("Slot Result", `
-    <h2>🎰 আপনার ফলাফল</h2>
-    <div class="symbols">${a} ${b} ${c}</div>
-    <h3>${message}</h3>
-    <h3>পুরস্কার: ${reward} কয়েন</h3>
-    <h3>মোট কয়েন: ${me.coins}</h3>
-    <a class="game" href="/slot">আবার খেলুন</a>
-    <a href="/home">Home Page</a>
-  `));
+  if(win){user.coins+=10;result+=" — ১০টি ফ্রি কয়েন পেয়েছেন!";}
+  res.send(page(gameNames[name],`<div class="box"><h2>${result}</h2>
+  <h3>Coins: ${user.coins}</h3><a class="game" href="/game/${name}">Play Again</a>
+  <a href="/games">All Games</a></div>`));
 });
 
-app.get("/admin", (req, res) => {
-  if (!req.session.user || !req.session.user.admin)
-    return res.status(403).send("Admin access only");
-
-  res.send(page("Admin Panel", `
-    <h2>BD2281 Admin Panel</h2>
-    <h3>Total users: ${users.length}</h3>
-    <ul>${users.map(u =>
-      `<li>${escapeHTML(u.username)} — ${u.coins} coins</li>`
-    ).join("")}</ul>
-    <h3>Recent transfers</h3>
-    <ul>${transactions.slice(-30).reverse().map(t =>
-      `<li>${escapeHTML(t.from)} → ${escapeHTML(t.to)} : ${t.amount}</li>`
-    ).join("")}</ul>
-    <a href="/logout">Logout</a>
-  `));
+app.get("/admin",auth,(req,res)=>{
+  if(!req.session.user.admin) return res.redirect("/home");
+  res.send(page("Admin Panel",`
+  <div class="box"><h2>BD2281 Admin Panel</h2>
+  <h3>Total Users: ${users.length}</h3>
+  ${users.map(u=>`<p>${u.username} — ${u.coins} coins</p>`).join("")}
+  <a href="/logout">Logout</a></div>`));
 });
 
-app.get("/logout", (req, res) => {
-  req.session.destroy(() => res.redirect("/login"));
-});
+app.get("/logout",(req,res)=>req.session.destroy(()=>res.redirect("/login")));
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log("BD2281 running on port " + PORT));
+const PORT=process.env.PORT||3000;
+app.listen(PORT,()=>console.log("BD2281 running on port "+PORT));
