@@ -1,363 +1,335 @@
 const express = require("express");
 const session = require("express-session");
 const bcrypt = require("bcryptjs");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 
 const app = express();
+const PORT = process.env.PORT || 3000;
+const ADMIN_ID = process.env.ADMIN_ID || "BD2281";
+const ADMIN_HASH = process.env.ADMIN_PASSWORD_HASH;
+const SESSION_SECRET = process.env.SESSION_SECRET;
 
-app.use(express.urlencoded({ extended: true }));
+if (!ADMIN_HASH || !SESSION_SECRET || SESSION_SECRET.length < 32) {
+  console.error("Set ADMIN_PASSWORD_HASH and SESSION_SECRET");
+  process.exit(1);
+}
+
+const DB_FILE = path.join(__dirname, "data.json");
+let db = { users: [], history: [] };
+
+try {
+  if (fs.existsSync(DB_FILE)) {
+    db = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+  }
+} catch (e) {
+  console.error("Database read failed");
+}
+
+function save() {
+  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+}
+
+function id() {
+  return crypto.randomBytes(12).toString("hex");
+}
+
+function safeUser(u) {
+  return {
+    id: u.id,
+    username: u.username,
+    coins: u.coins,
+    createdAt: u.createdAt
+  };
+}
+
+function addHistory(username, type, amount, note) {
+  db.history.unshift({
+    id: id(),
+    username,
+    type,
+    amount,
+    note,
+    at: new Date().toISOString()
+  });
+  db.history = db.history.slice(0, 300);
+  save();
+}
+
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: "20kb" }));
+
 app.use(session({
-  secret: process.env.SESSION_SECRET || "bd2281-demo-secret-change-me",
+  secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
-  cookie: { maxAge: 86400000 }
+  cookie: {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 8 * 60 * 60 * 1000
+  }
 }));
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "admin";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "123456";
+app.use("/api/", rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 150
+}));
 
-const users = [];
-const games = [];
+app.use(express.static(path.join(__dirname, "public")));
 
-const categories = [
-  ["Slot Games", "🎰", [
-    "Super Slot", "Lucky Fruits", "Golden 7", "Mega Spin",
-    "Diamond Slot", "Royal Reels", "Ocean Treasure", "Fire Joker",
-    "Magic Stars", "Golden Dragon", "Wild Safari", "Neon Fruits",
-    "Lucky Bells", "Treasure Box", "Space Spin", "Gold Rush",
-    "Mystic Reels", "Candy Spin", "King's Fortune", "Star Reels"
-  ]],
-  ["Crash Games", "🚀", [
-    "Rocket Rise", "Sky Flight", "Space Journey", "Moon Mission",
-    "Jet Adventure", "Cloud Runner", "Galaxy Flight", "Turbo Sky",
-    "Rocket Dash", "Star Pilot"
-  ]],
-  ["Roulette", "🎡", [
-    "Royal Wheel", "Lucky Wheel", "Golden Roulette", "Neon Wheel",
-    "Classic Wheel", "Magic Roulette", "Star Wheel", "Diamond Wheel",
-    "Rainbow Wheel", "Fortune Wheel"
-  ]],
-  ["Dice Games", "🎲", [
-    "Lucky Dice", "Double Dice", "Magic Dice", "Royal Dice",
-    "Turbo Dice", "Seven Dice", "Golden Dice", "Color Dice",
-    "Star Dice", "Duel Dice"
-  ]],
-  ["Card Games", "🃏", [
-    "Blackjack Demo", "Card Master", "Royal Cards", "Lucky Cards",
-    "Memory Cards", "Ace Challenge", "King's Table", "Queen Cards",
-    "Poker Puzzle", "Card Match"
-  ]],
-  ["Lucky Spin", "🌟", [
-    "Lucky Spin 1", "Lucky Spin 2", "Super Wheel", "Prize Wheel",
-    "Star Spin", "Rainbow Spin", "Mega Wheel", "Magic Spin",
-    "Golden Spin", "Happy Spin"
-  ]],
-  ["Plinko", "🔴", [
-    "Plinko Classic", "Diamond Drop", "Color Drop", "Lucky Drop",
-    "Ball Drop", "Neon Plinko", "Golden Drop", "Star Plinko",
-    "Magic Drop", "Mega Plinko"
-  ]],
-  ["Balloon Games", "🎈", [
-    "Balloon Pop", "Color Balloon", "Sky Balloon", "Happy Balloon",
-    "Magic Balloon"
-  ]],
-  ["Sports Mini Games", "🏏", [
-    "Cricket Challenge", "Football Kick", "Basketball Shot",
-    "Penalty Challenge", "Tennis Target"
-  ]],
-  ["Arcade Games", "🕹️", [
-    "Space Shooter", "Treasure Hunt", "Bubble Pop", "Fruit Match",
-    "Color Match", "Gem Puzzle", "Speed Tap", "Lucky Maze",
-    "Star Catch", "Candy Match"
-  ]]
-];
-
-let gameNumber = 1;
-for (const category of categories) {
-  for (const name of category[2]) {
-    games.push({
-      id: "game" + gameNumber,
-      name,
-      category: category[0],
-      icon: category[1]
-    });
-    gameNumber++;
-  }
-}
-
-function page(title, body) {
-  return `<!DOCTYPE html>
-  <html lang="bn">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${title} | BD2281</title>
-    <style>
-      *{box-sizing:border-box}
-      body{margin:0;background:#090d18;color:white;font-family:Arial,sans-serif}
-      header{background:#111a2b;padding:17px;text-align:center;
-        border-bottom:2px solid #d6a52b}
-      header h1{color:#ffd45a;margin:0}
-      .container{max-width:1100px;margin:auto;padding:15px}
-      .panel{background:#141e30;border:1px solid #34445c;
-        border-radius:14px;padding:18px;margin:14px 0}
-      .gold{color:#ffd45a}
-      .btn{display:inline-block;background:linear-gradient(90deg,#bd8420,#ffe17b);
-        color:#17120a;border:0;border-radius:9px;padding:12px 18px;
-        font-weight:bold;text-decoration:none;cursor:pointer;margin:4px}
-      input,select{width:100%;padding:13px;margin:8px 0;
-        border-radius:8px;border:1px solid #52627a;background:#0c1422;color:white}
-      .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px}
-      .game{background:linear-gradient(145deg,#202e47,#101827);
-        border:1px solid #53617a;border-radius:13px;padding:17px 8px;
-        text-align:center;text-decoration:none;color:white;transition:.2s}
-      .game:hover{transform:translateY(-5px);border-color:#ffd45a}
-      .game .icon{font-size:36px}
-      .game strong{display:block;margin-top:8px}
-      .stage{height:230px;background:radial-gradient(circle,#263e62,#101827 70%);
-        border:2px solid #d7a735;border-radius:18px;display:flex;
-        align-items:center;justify-content:center;flex-direction:column;
-        overflow:hidden;margin:15px 0}
-      .stage .symbol{font-size:65px;animation:float 1.5s infinite alternate}
-      @keyframes float{from{transform:translateY(-8px) rotate(-5deg)}
-        to{transform:translateY(8px) rotate(5deg)}}
-      .spin{animation:spin 1.2s linear infinite}
-      @keyframes spin{to{transform:rotate(360deg)}}
-      .result{font-size:25px;font-weight:bold;text-align:center;padding:12px}
-      .win{color:#55ff9b}.lose{color:#ff7474}
-      .muted{color:#aab6c9;font-size:13px}
-      .top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
-      footer{text-align:center;color:#8290a5;padding:25px}
-    </style>
-  </head>
-  <body>
-    <header><h1>👑 BD2281</h1><div class="muted">DEMO GAME ARENA</div></header>
-    ${body}
-    <footer>BD2281 • Free entertainment demo • No real money</footer>
-  </body></html>`;
-}
-
-function currentUser(req) {
-  return users.find(u => u.username === req.session.username);
-}
-
-function requireLogin(req, res, next) {
-  if (!req.session.username) return res.redirect("/login");
+function needUser(req, res, next) {
+  if (!req.session.user)
+    return res.status(401).json({ error: "Login required" });
   next();
 }
 
-app.get("/", (req, res) => {
-  res.redirect(req.session.username ? "/games" : "/login");
-});
+function needAdmin(req, res, next) {
+  if (!req.session.admin)
+    return res.status(401).json({ error: "Admin login required" });
+  next();
+}
 
-app.get("/register", (req, res) => {
-  res.send(page("Register", `
-    <div class="container"><div class="panel">
-      <h2 class="gold">নতুন অ্যাকাউন্ট তৈরি</h2>
-      <form method="POST">
-        <input name="username" placeholder="Username" required>
-        <input name="password" type="password" placeholder="Password" required>
-        <button class="btn">Register</button>
-      </form>
-      <a class="gold" href="/login">Login</a>
-    </div></div>
-  `));
-});
+// User Registration
+app.post("/api/register", async (req, res) => {
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
 
-app.post("/register", async (req, res) => {
-  const username = (req.body.username || "").trim();
-  const password = req.body.password || "";
-
-  if (username.length < 3 || password.length < 4) {
-    return res.send("Username কমপক্ষে ৩ অক্ষর এবং password ৪ অক্ষর দিন।");
+  if (!/^[a-z0-9_]{3,18}$/.test(username) || password.length < 8) {
+    return res.status(400).json({ error: "Invalid username or password" });
   }
 
-  if (username.toLowerCase() === ADMIN_USERNAME.toLowerCase() ||
-      users.some(u => u.username.toLowerCase() === username.toLowerCase())) {
-    return res.send("এই username আগে থেকেই আছে।");
+  if (db.users.some(u => u.username === username)) {
+    return res.status(409).json({ error: "Username already exists" });
   }
 
-  const hash = await bcrypt.hash(password, 10);
-  users.push({ username, password: hash, score: 0 });
-  req.session.username = username;
-  res.redirect("/games");
+  const u = {
+    id: id(),
+    username,
+    passwordHash: await bcrypt.hash(password, 12),
+    coins: 1000,
+    createdAt: new Date().toISOString()
+  };
+
+  db.users.push(u);
+  save();
+  req.session.user = u.id;
+
+  res.json({ user: safeUser(u) });
 });
 
-app.get("/login", (req, res) => {
-  res.send(page("Login", `
-    <div class="container"><div class="panel">
-      <h2 class="gold">BD2281 Login</h2>
-      <form method="POST">
-        <input name="username" placeholder="Username" required>
-        <input name="password" type="password" placeholder="Password" required>
-        <button class="btn">Login</button>
-      </form>
-      <a class="gold" href="/register">Create Account</a>
-    </div></div>
-  `));
-});
+// User Login
+app.post("/api/login", async (req, res) => {
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
 
-app.post("/login", async (req, res) => {
-  const { username, password } = req.body;
+  const u = db.users.find(x => x.username === username);
 
-  if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
-    req.session.username = ADMIN_USERNAME;
-    req.session.admin = true;
-    return res.redirect("/admin");
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) {
+    return res.status(401).json({ error: "Wrong username or password" });
   }
 
-  const user = users.find(u => u.username === username);
-  if (!user || !(await bcrypt.compare(password, user.password))) {
-    return res.send("Login ভুল হয়েছে। <a href='/login'>আবার চেষ্টা করুন</a>");
-  }
-
-  req.session.username = user.username;
+  req.session.user = u.id;
   req.session.admin = false;
-  res.redirect("/games");
+
+  res.json({ user: safeUser(u) });
 });
 
-app.get("/games", requireLogin, (req, res) => {
-  if (req.session.admin) return res.redirect("/admin");
+// Admin Login
+app.post("/api/admin/login", async (req, res) => {
+  const aid = String(req.body.id || "");
+  const password = String(req.body.password || "");
 
-  const user = currentUser(req);
-  if (!user) return res.redirect("/login");
-
-  let body = `<div class="container">
-    <div class="panel top">
-      <div><h2 class="gold">স্বাগতম ${user.username}</h2>
-      <div>🏆 আপনার স্কোর: <b class="gold">${user.score}</b></div></div>
-      <div><a class="btn" href="/logout">Logout</a></div>
-    </div>
-    <div class="panel"><h2 class="gold">🎮 ১০০টি ডেমো গেম</h2>
-    <p class="muted">গেম বেছে নিয়ে বিনামূল্যে খেলুন।</p></div>`;
-
-  for (const category of categories) {
-    body += `<div class="panel"><h2 class="gold">${category[1]} ${category[0]}</h2>
-      <div class="grid">`;
-
-    const group = games.filter(g => g.category === category[0]);
-    for (const game of group) {
-      body += `<a class="game" href="/game/${game.id}">
-        <div class="icon">${game.icon}</div>
-        <strong>${game.name}</strong>
-        <div class="muted">PLAY NOW</div>
-      </a>`;
-    }
-    body += `</div></div>`;
+  if (
+    aid !== ADMIN_ID ||
+    !(await bcrypt.compare(password, ADMIN_HASH))
+  ) {
+    return res.status(401).json({ error: "Invalid admin credentials" });
   }
 
-  body += `</div>`;
-  res.send(page("Games", body));
+  req.session.admin = true;
+  req.session.user = null;
+
+  res.json({ ok: true });
 });
 
-app.get("/game/:id", requireLogin, (req, res) => {
-  const game = games.find(g => g.id === req.params.id);
-  const user = currentUser(req);
-  if (!game || !user) return res.redirect("/games");
-
-  const body = `<div class="container">
-    <a class="btn" href="/games">← সব গেম</a>
-    <div class="panel">
-      <div class="top">
-        <h2 class="gold">${game.icon} ${game.name}</h2>
-        <div>🏆 স্কোর: <b class="gold">${user.score}</b></div>
-      </div>
-      <div class="stage" id="stage">
-        <div class="symbol" id="symbol">${game.icon}</div>
-        <h2 id="stageText">${game.name}</h2>
-      </div>
-      <p class="muted">চ্যালেঞ্জ লেভেল নির্বাচন করুন। এটি বাজি নয়, শুধু গেমের কঠিনতার মাত্রা।</p>
-      <form method="POST" action="/game/${game.id}/round">
-        <label>চ্যালেঞ্জ লেভেল (১–১০০০)</label>
-        <input type="number" name="level" min="1" max="1000" value="100" required>
-        <button class="btn" type="submit">▶ খেলা শুরু করুন</button>
-      </form>
-      <p class="muted">জিতলে ১০ স্কোর যোগ হবে। হারলে স্কোর কাটা হবে না।</p>
-    </div>
-  </div>`;
-
-  res.send(page(game.name, body));
+// Logout
+app.post("/api/logout", (req, res) => {
+  req.session.destroy(() => res.json({ ok: true }));
 });
 
-app.post("/game/:id/round", requireLogin, (req, res) => {
-  const game = games.find(g => g.id === req.params.id);
-  const user = currentUser(req);
-  const level = Number(req.body.level);
+// User Details
+app.get("/api/me", needUser, (req, res) => {
+  const u = db.users.find(x => x.id === req.session.user);
 
-  if (!game || !user) return res.redirect("/games");
-  if (!Number.isInteger(level) || level < 1 || level > 1000) {
-    return res.send("লেভেল ১ থেকে ১০০০-এর মধ্যে দিন।");
+  if (!u) return res.status(401).json({ error: "Session expired" });
+
+  res.json({ user: safeUser(u) });
+});
+
+// Admin Summary
+app.get("/api/admin/summary", needAdmin, (req, res) => {
+  res.json({
+    users: db.users.map(safeUser),
+    history: db.history.slice(0, 100)
+  });
+});
+
+// Admin Virtual Coin Adjustment
+app.post("/api/admin/coins", needAdmin, (req, res) => {
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const amount = Number(req.body.amount);
+
+  if (
+    !Number.isInteger(amount) ||
+    amount === 0 ||
+    Math.abs(amount) > 1000000
+  ) {
+    return res.status(400).json({ error: "Invalid coin amount" });
   }
 
-  const won = Math.random() < 0.5;
-  if (won) user.score += 10;
+  const u = db.users.find(x => x.username === username);
 
-  const result = won
-    ? `<div class="result win">🎉 অভিনন্দন! আপনি জিতেছেন!</div>
-       <p class="result">+১০ স্কোর</p>`
-    : `<div class="result lose">😔 এই রাউন্ডে জিততে পারেননি!</div>
-       <p class="result">কোনো স্কোর কাটা হয়নি।</p>`;
+  if (!u) return res.status(404).json({ error: "User not found" });
 
-  const body = `<div class="container"><div class="panel">
-    <h2 class="gold">${game.icon} ${game.name}</h2>
-    <div class="stage">
-      <div class="symbol">${won ? "🏆" : "🎮"}</div>
-      <h2>${won ? "YOU WIN" : "TRY AGAIN"}</h2>
-    </div>
-    ${result}
-    <p class="result">আপনার মোট স্কোর: <span class="gold">${user.score}</span></p>
-    <p class="muted">চ্যালেঞ্জ লেভেল: ${level}</p>
-    <a class="btn" href="/game/${game.id}">আবার খেলুন</a>
-    <a class="btn" href="/games">সব গেম</a>
-  </div></div>`;
-
-  res.send(page("Game Result", body));
-});
-
-app.get("/admin", (req, res) => {
-  if (!req.session.admin) return res.redirect("/login");
-
-  const rows = users.map(u =>
-    `<tr><td>${u.username}</td><td>${u.score}</td></tr>`
-  ).join("");
-
-  res.send(page("Admin", `
-    <div class="container"><div class="panel">
-      <h2 class="gold">👑 BD2281 Admin Panel</h2>
-      <p>মোট ইউজার: ${users.length}</p>
-      <h3 class="gold">ফ্রি স্কোর যোগ করুন</h3>
-      <form method="POST" action="/admin/add-score">
-        <input name="username" placeholder="User username" required>
-        <input name="points" type="number" min="1" max="100000" placeholder="স্কোর" required>
-        <button class="btn">স্কোর যোগ করুন</button>
-      </form>
-      <h3 class="gold">ইউজার তালিকা</h3>
-      <table width="100%" cellpadding="10">
-        <tr><th>Username</th><th>Score</th></tr>${rows}
-      </table>
-      <a class="btn" href="/logout">Logout</a>
-    </div></div>
-  `));
-});
-
-app.post("/admin/add-score", (req, res) => {
-  if (!req.session.admin) return res.redirect("/login");
-
-  const user = users.find(u => u.username === req.body.username);
-  const points = Number(req.body.points);
-
-  if (!user || !Number.isInteger(points) || points < 1 || points > 100000) {
-    return res.send("ইউজার বা স্কোর সঠিক নয়। <a href='/admin'>ফিরে যান</a>");
+  if (u.coins + amount < 0) {
+    return res.status(400).json({ error: "Balance cannot be negative" });
   }
 
-  user.score += points;
-  res.redirect("/admin");
+  u.coins += amount;
+
+  addHistory(
+    username,
+    "admin_adjustment",
+    amount,
+    "Admin virtual coin adjustment"
+  );
+
+  res.json({ user: safeUser(u) });
 });
 
-app.get("/logout", (req, res) => {
-  req.session.destroy(() => res.redirect("/login"));
+// User History
+app.get("/api/history", needUser, (req, res) => {
+  const u = db.users.find(x => x.id === req.session.user);
+
+  res.json({
+    history: db.history
+      .filter(h => h.username === u?.username)
+      .slice(0, 50)
+  });
 });
 
-const PORT = process.env.PORT || 3000;
+// Virtual Coin Games
+app.post("/api/play", needUser, (req, res) => {
+  const u = db.users.find(x => x.id === req.session.user);
+
+  if (!u) return res.status(401).json({ error: "Session expired" });
+
+  const game = String(req.body.game || "");
+  const bet = Number(req.body.bet);
+
+  if (!["slots", "dice", "wheel", "mines", "crash", "plinko"].includes(game)) {
+    return res.status(400).json({ error: "Unknown game" });
+  }
+
+  if (!Number.isInteger(bet) || bet < 1 || bet > 10000) {
+    return res.status(400).json({ error: "Invalid virtual coin bet" });
+  }
+
+  if (u.coins < bet) {
+    return res.status(400).json({ error: "Not enough coins" });
+  }
+
+  u.coins -= bet;
+
+  let payout = 0;
+  let detail = "";
+
+  const r = n => crypto.randomInt(0, n);
+
+  if (game === "slots") {
+    const s = ["🍒", "🍋", "🔔", "💎", "7️⃣"];
+    const a = [s[r(5)], s[r(5)], s[r(5)]];
+    detail = a.join(" ");
+
+    if (a[0] === a[1] && a[1] === a[2]) payout = bet * 5;
+    else if (
+      a[0] === a[1] ||
+      a[1] === a[2] ||
+      a[0] === a[2]
+    ) payout = bet * 2;
+  }
+
+  if (game === "dice") {
+    const n = 1 + r(6);
+    detail = "Dice: " + n;
+    if (n >= 4) payout = Math.floor(bet * 1.8);
+  }
+
+  if (game === "wheel") {
+    const mult = [0, 0, 1, 1, 2, 3, 5][r(7)];
+    detail = "Wheel multiplier: " + mult + "x";
+    payout = bet * mult;
+  }
+
+  if (game === "mines") {
+    const safe = r(2) === 0;
+    detail = safe ? "Safe tile!" : "Mine!";
+    if (safe) payout = bet * 2;
+  }
+
+  if (game === "crash") {
+    const mult = (1 + r(400) / 100).toFixed(2);
+    detail = "Demo crash round: " + mult + "x";
+    if (Number(mult) >= 2.5) payout = Math.floor(bet * 2);
+  }
+
+  if (game === "plinko") {
+    const mult = [0, 0.5, 1, 1, 2, 3][r(6)];
+    detail = "Plinko pocket: " + mult + "x";
+    payout = Math.floor(bet * mult);
+  }
+
+  u.coins += payout;
+
+  const result =
+    payout > bet ? "Win" :
+    payout === bet ? "Break even" : "Lost";
+
+  addHistory(u.username, "game_" + game, payout - bet, detail);
+
+  res.json({
+    user: safeUser(u),
+    game,
+    bet,
+    payout,
+    net: payout - bet,
+    result,
+    detail
+  });
+});
+
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
 app.listen(PORT, () => {
-  console.log("BD2281 running on port " + PORT);
-});
+  console.log("BD VIP virtual coin demo running on " + PORT);
+});{
+  "name": "bd-vip-gaming",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0"
+  }
+}
