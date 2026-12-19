@@ -12,3 +12,274 @@
     "bcryptjs": "^2.4.3"
   }
 }
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BD VIP GAMING</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090d19;color:white;font-family:Arial,sans-serif}
+header{background:#151d32;padding:18px;text-align:center;border-bottom:2px solid #e6b84c}
+h1{color:#f5c75e;margin:0}
+main{max-width:850px;margin:auto;padding:15px}
+.card{background:#172139;border:1px solid #34435f;border-radius:14px;padding:17px;margin:13px 0}
+input,button{width:100%;padding:13px;margin:6px 0;border-radius:8px;border:0;font-size:16px}
+input{background:#0c1425;color:white;border:1px solid #45536d}
+button{background:#e6b84c;color:#111;font-weight:bold;cursor:pointer}
+button.secondary{background:#34435f;color:white}
+button:disabled{opacity:.5}
+.games{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.game{background:#263653;border:1px solid #566783;border-radius:12px;padding:18px;text-align:center;cursor:pointer}
+.game b{display:block;margin-top:8px}
+.hidden{display:none}
+small{color:#b7c3d8}
+#message{color:#ffcf70;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<header>
+<h1>👑 BD VIP GAMING</h1>
+<small>Virtual Coin Arcade</small>
+</header>
+<main>
+
+<section id="auth">
+<div class="card">
+<h2>USER LOGIN</h2>
+<input id="username" placeholder="Username">
+<input id="password" type="password" placeholder="Password">
+<button onclick="login()">LOGIN</button>
+<button class="secondary" onclick="register()">CREATE ACCOUNT</button>
+</div>
+<div class="card">
+<h2>SUPER ADMIN LOGIN</h2>
+<input id="adminid" placeholder="Admin ID">
+<input id="adminpass" type="password" placeholder="Admin Password">
+<button onclick="adminLogin()">ADMIN LOGIN</button>
+</div>
+</section>
+
+<section id="userPanel" class="hidden">
+<div class="card">
+<h2>WELCOME, <span id="userName"></span></h2>
+<h2>🪙 Balance: <span id="coins">0</span></h2>
+<button onclick="refreshUser()">Refresh Balance</button>
+</div>
+
+<div class="card">
+<h2>🎮 GAME CENTER</h2>
+<div class="games">
+<div class="game" onclick="chooseGame('slots')">🎰<b>SLOT GAME</b></div>
+<div class="game" onclick="chooseGame('dice')">🎲<b>DICE GAME</b></div>
+<div class="game" onclick="chooseGame('wheel')">🎡<b>LUCKY WHEEL</b></div>
+<div class="game" onclick="chooseGame('mines')">💣<b>MINES</b></div>
+<div class="game" onclick="chooseGame('crash')">🚀<b>CRASH</b></div>
+<div class="game" onclick="chooseGame('plinko')">🔵<b>PLINKO</b></div>
+</div>
+</div>
+
+<div class="card">
+<h2 id="gameTitle">Select a Game</h2>
+<input id="bet" type="number" min="1" max="10000" value="10" placeholder="Virtual coins">
+<button onclick="playGame()">PLAY GAME</button>
+<h2 id="gameResult">Ready to play!</h2>
+<p id="gameDetail"></p>
+</div>
+
+<div class="card">
+<h2>📜 Transaction / Game History</h2>
+<button onclick="history()">Refresh History</button>
+<div id="historyList"></div>
+</div>
+<button class="secondary" onclick="logout()">LOGOUT</button>
+</section>
+
+<section id="adminPanel" class="hidden">
+<div class="card">
+<h2>👑 SUPER ADMIN PANEL</h2>
+<h3>Total Users: <span id="totalUsers">0</span></h3>
+<button onclick="loadAdmin()">REFRESH PANEL</button>
+</div>
+<div class="card">
+<h2>🪙 Virtual Coin Control</h2>
+<input id="targetUser" placeholder="User Username">
+<input id="coinAmount" type="number" placeholder="Amount (+ add / - remove)">
+<button onclick="adjustCoins()">UPDATE USER COINS</button>
+</div>
+<div class="card">
+<h2>👥 USER LIST</h2>
+<div id="userList"></div>
+</div>
+<div class="card">
+<h2>📜 RECENT TRANSACTIONS</h2>
+<div id="adminHistory"></div>
+</div>
+<button class="secondary" onclick="logout()">ADMIN LOGOUT</button>
+</section>
+
+<p id="message"></p>
+</main>
+
+<script>
+let selectedGame = "";
+let mode = "";
+
+async function api(url, data) {
+  const options = {
+    method: data ? "POST" : "GET",
+    headers: {"Content-Type":"application/json"},
+    credentials:"same-origin"
+  };
+  if(data) options.body = JSON.stringify(data);
+  const r = await fetch(url, options);
+  const j = await r.json();
+  if(!r.ok) throw new Error(j.error || "Request failed");
+  return j;
+}
+
+function show(id) {
+  ["auth","userPanel","adminPanel"].forEach(x =>
+    document.getElementById(x).classList.add("hidden"));
+  document.getElementById(id).classList.remove("hidden");
+}
+
+function msg(t) {
+  document.getElementById("message").textContent = t;
+}
+
+async function register() {
+  try {
+    const j = await api("/api/register", {
+      username: username.value,
+      password: password.value
+    });
+    show("userPanel");
+    displayUser(j.user);
+    msg("Account created!");
+  } catch(e) { msg(e.message); }
+}
+
+async function login() {
+  try {
+    const j = await api("/api/login", {
+      username: username.value,
+      password: password.value
+    });
+    show("userPanel");
+    displayUser(j.user);
+    msg("Login successful!");
+  } catch(e) { msg(e.message); }
+}
+
+async function adminLogin() {
+  try {
+    await api("/api/admin/login", {
+      id: adminid.value,
+      password: adminpass.value
+    });
+    show("adminPanel");
+    await loadAdmin();
+    msg("Admin login successful!");
+  } catch(e) { msg(e.message); }
+}
+
+function displayUser(u) {
+  document.getElementById("userName").textContent = u.username;
+  document.getElementById("coins").textContent = u.coins;
+}
+
+async function refreshUser() {
+  try {
+    const j = await api("/api/me");
+    displayUser(j.user);
+  } catch(e) { msg(e.message); }
+}
+
+function chooseGame(game) {
+  selectedGame = game;
+  document.getElementById("gameTitle").textContent =
+    "🎮 " + game.toUpperCase();
+  document.getElementById("gameResult").textContent = "Ready!";
+  document.getElementById("gameDetail").textContent = "";
+}
+
+async function playGame() {
+  if(!selectedGame) return msg("Select a game first!");
+  const bet = Number(document.getElementById("bet").value);
+  try {
+    const j = await api("/api/play", {
+      game:selectedGame, bet
+    });
+    displayUser(j.user);
+    document.getElementById("gameResult").textContent =
+      j.result + " | Payout: " + j.payout + " coins";
+    document.getElementById("gameDetail").textContent = j.detail;
+    history();
+  } catch(e) { msg(e.message); }
+}
+
+async function history() {
+  try {
+    const j = await api("/api/history");
+    document.getElementById("historyList").innerHTML =
+      j.history.map(h =>
+        `<p>${h.type} | ${h.amount} coins<br><small>${h.note || ""}</small></p>`
+      ).join("") || "No history";
+  } catch(e) { msg(e.message); }
+}
+
+async function loadAdmin() {
+  try {
+    const j = await api("/api/admin/summary");
+    document.getElementById("totalUsers").textContent = j.users.length;
+    document.getElementById("userList").innerHTML =
+      j.users.map(u =>
+        `<p>${escapeHTML(u.username)} — ${u.coins} coins</p>`
+      ).join("") || "No users";
+    document.getElementById("adminHistory").innerHTML =
+      j.history.map(h =>
+        `<p>${escapeHTML(h.username)} | ${escapeHTML(h.type)} | ${h.amount}</p>`
+      ).join("") || "No transactions";
+  } catch(e) { msg(e.message); }
+}
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",
+    '"':"&quot;","'":"&#39;"
+  }[c]));
+}
+
+async function adjustCoins() {
+  try {
+    const j = await api("/api/admin/coins", {
+      username:document.getElementById("targetUser").value,
+      amount:Number(document.getElementById("coinAmount").value)
+    });
+    msg("Updated: " + j.user.username +
+        " — " + j.user.coins + " coins");
+    await loadAdmin();
+  } catch(e) { msg(e.message); }
+}
+
+async function logout() {
+  try { await api("/api/logout", {}); } catch(e) {}
+  show("auth");
+  msg("Logged out");
+}
+
+async function checkSession() {
+  try {
+    const j = await api("/api/me");
+    show("userPanel");
+    displayUser(j.user);
+  } catch(e) {
+    show("auth");
+  }
+}
+checkSession();
+</script>
+</body>
+</html>
